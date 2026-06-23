@@ -52,6 +52,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/blockchain", get(routes::blockchain::handler))
         .route("/api/supply", get(routes::supply::handler))
         .route("/api/utxo", get(routes::utxo::handler))
+        // Explorer: drill into any block, transaction, or UTXO by ID.
+        // These require txindex=1 (reindex running — check with `bitcoin-cli getindexinfo`).
+        .route("/api/explorer/block/:hash", get(routes::explorer::block_handler))
+        .route("/api/explorer/tx/:txid", get(routes::explorer::tx_handler))
+        .route("/api/explorer/utxo/:txid/:vout", get(routes::explorer::utxo_handler))
         // with_state wires AppState into every handler in this router.
         .with_state(state)
         // CorsLayer::permissive allows the Next.js dev server (localhost:3000)

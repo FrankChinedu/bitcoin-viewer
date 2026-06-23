@@ -108,4 +108,18 @@ impl BitcoinRpc {
     pub fn block_hash(&self, height: u64) -> Result<bitcoincore_rpc::bitcoin::BlockHash> {
         self.inner.get_block_hash(height).map_err(Into::into)
     }
+
+    // Check if a specific UTXO (txid + output index) still exists unspent.
+    // Returns None if the output has already been spent — not an error, just gone.
+    // include_mempool=true also checks unconfirmed UTXOs in the mempool.
+    pub fn tx_out(
+        &self,
+        txid: &bitcoincore_rpc::bitcoin::Txid,
+        vout: u32,
+        include_mempool: bool,
+    ) -> Result<Option<bitcoincore_rpc::json::GetTxOutResult>> {
+        self.inner
+            .get_tx_out(txid, vout, Some(include_mempool))
+            .map_err(Into::into)
+    }
 }

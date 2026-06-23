@@ -10,6 +10,8 @@ use crate::{AppState, error::AppError};
 pub struct BlockchainResponse {
     pub height: u64,
     pub best_block_hash: String,
+    // "main", "test", or "regtest" — which Bitcoin network the node is on.
+    pub chain: String,
     // Difficulty is a floating-point measure of how hard the proof-of-work
     // puzzle is. It's relative to the genesis block (difficulty 1.0).
     // At block ~955k, difficulty is ~125 trillion — miners must try 125 trillion
@@ -24,11 +26,11 @@ pub struct BlockchainResponse {
 pub struct HalvingInfo {
     // Which halving era we're in. 0 = genesis (50 BTC reward), 4 = current.
     // The 4th halving occurred at block 840,000 in April 2024.
-    pub number: u64,
+    pub halving_number: u64,
     // Block height at which the NEXT halving will occur.
     pub next_halving_height: u64,
     // How many blocks remain until that height.
-    pub blocks_remaining: u64,
+    pub blocks_until_next: u64,
     // Rough estimate: assumes exactly 10 minutes per block.
     // Real time varies because difficulty adjusts, not block timing.
     pub estimated_days: f64,
@@ -88,9 +90,9 @@ fn compute_halving(height: u64) -> HalvingInfo {
     let next_subsidy_btc = current_subsidy_btc / 2.0;
 
     HalvingInfo {
-        number: halving_number,
+        halving_number,
         next_halving_height,
-        blocks_remaining,
+        blocks_until_next: blocks_remaining,
         estimated_days,
         current_subsidy_btc,
         next_subsidy_btc,
@@ -149,6 +151,8 @@ pub async fn handler(State(state): State<AppState>) -> Result<Json<BlockchainRes
     Ok(Json(BlockchainResponse {
         height,
         best_block_hash: info.best_block_hash.to_string(),
+        // "main" on mainnet. Distinguishes mainnet / testnet / regtest at a glance.
+        chain: info.chain.to_string(),
         difficulty: info.difficulty,
         halving: compute_halving(height),
         recent_blocks,

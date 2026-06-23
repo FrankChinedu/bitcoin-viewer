@@ -44,10 +44,9 @@ export interface HalvingInfo {
 
 export interface BlockchainData {
   height: number;
-  difficulty: number;
-  median_time: number;
+  best_block_hash: string;
   chain: string;
-  pruned: boolean;
+  difficulty: number;
   recent_blocks: BlockSummary[];
   halving: HalvingInfo;
 }

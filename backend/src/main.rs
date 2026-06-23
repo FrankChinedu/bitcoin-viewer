@@ -1,3 +1,59 @@
-fn main() {
-    println!("Hello, world!");
+use axum::{Router, routing::get};
+use std::sync::Arc;
+use tower_http::cors::CorsLayer;
+
+mod cache;
+mod routes;
+mod rpc;
+mod ws;
+
+// AppState is shared across every request handler.
+// Arc (Atomic Reference Counted) lets multiple threads hold a reference to
+// the same data without copying it. Axum runs handlers concurrently, so
+// we need Arc to safely share the RPC client.
+#[derive(Clone)]
+pub struct AppState {
+    // Arc<BitcoinRpc> not BitcoinRpc directly — Clone on AppState just
+    // increments the reference count, it doesn't clone the TCP connection.
+    pub rpc: Arc<rpc::BitcoinRpc>,
+}
+
+// #[tokio::main] transforms main() into an async entry point.
+// Tokio is the async runtime — it schedules and drives async tasks.
+// Without it, .await wouldn't work anywhere in the program.
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    // Load .env file into environment variables.
+    // .ok() ignores the error if .env doesn't exist — env vars set in the
+    // shell (e.g. from .zshrc) will still work without a .env file.
+    dotenvy::dotenv().ok();
+
+    // Initialize structured logging. RUST_LOG=debug or RUST_LOG=info
+    // controls verbosity. tracing is the standard for async Rust logging
+    // because it understands tasks and spans, not just single-threaded lines.
+    tracing_subscriber::fmt::init();
+
+    // Build the shared RPC client once at startup, then hand it to every handler.
+    let rpc = Arc::new(rpc::BitcoinRpc::new()?);
+    let state = AppState { rpc };
+
+    let app = Router::new()
+        // Health check — returns raw blockchain info, useful during development
+        // to confirm the backend can reach the node before building the UI.
+        .route("/api/health", get(routes::network::health))
+        .route("/api/network", get(routes::network::handler))
+        // with_state wires AppState into every handler in this router.
+        .with_state(state)
+        // CorsLayer::permissive allows the Next.js dev server (localhost:3000)
+        // to call this backend (localhost:8000) during development.
+        // Tighten this for production.
+        .layer(CorsLayer::permissive());
+
+    let addr = "127.0.0.1:8000";
+    tracing::info!("Backend listening on http://{}", addr);
+
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, app).await?;
+
+    Ok(())
 }

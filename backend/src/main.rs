@@ -44,6 +44,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/health", get(routes::network::health))
         .route("/api/network", get(routes::network::handler))
         .route("/api/blockchain", get(routes::blockchain::handler))
+        .route("/api/supply", get(routes::supply::handler))
         // with_state wires AppState into every handler in this router.
         .with_state(state)
         // CorsLayer::permissive allows the Next.js dev server (localhost:3000)

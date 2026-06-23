@@ -29,3 +29,8 @@ dotenvy = "0.15"
 # Logging
 tracing = "0.1"
 tracing-subscriber = "0.3"
+
+# ZMQ — pure-Rust ZeroMQ for receiving new block/tx notifications from Bitcoin Core.
+# We chose zeromq (pure Rust) over the zmq crate (C bindings to libzmq) so there
+# are no system library dependencies — `cargo build` is the only step needed.
+zeromq = { version = "0.4", default-features = false, features = ["tokio-runtime", "tcp-transport"] }

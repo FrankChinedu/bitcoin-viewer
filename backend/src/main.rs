@@ -20,6 +20,10 @@ pub struct AppState {
     // Cache is Clone because SqlitePool is internally Arc-backed.
     // No extra Arc wrapper needed — cloning Cache is already cheap.
     pub cache: cache::Cache,
+    // broadcast::Sender is Clone and cheap to copy — it's just an Arc to the
+    // channel's internal state. Each WebSocket handler calls .subscribe() on
+    // their clone to get an independent Receiver.
+    pub block_sender: tokio::sync::broadcast::Sender<ws::BlockNotification>,
 }
 
 // #[tokio::main] transforms main() into an async entry point.
@@ -42,7 +46,21 @@ async fn main() -> anyhow::Result<()> {
     // Initialize the SQLite cache. Creates cache.db in the working directory
     // if it doesn't exist yet. This is async because sqlx uses async I/O.
     let cache = cache::Cache::new().await?;
-    let state = AppState { rpc, cache };
+
+    // Create the broadcast channel for new-block WebSocket notifications.
+    // create_channel() returns only the Sender; each WebSocket client gets
+    // its own Receiver by calling .subscribe() at connection time.
+    let block_sender = ws::create_channel();
+
+    let state = AppState { rpc: Arc::clone(&rpc), cache, block_sender: block_sender.clone() };
+
+    // Spawn the ZMQ listener as a background task.
+    // WHY tokio::spawn? The listener runs an infinite loop — if we awaited it
+    // here we'd block main() forever. spawn() runs it concurrently alongside
+    // the HTTP server on the Tokio thread pool.
+    let zmq_addr = std::env::var("BITCOIN_ZMQ_BLOCK")
+        .unwrap_or_else(|_| "tcp://127.0.0.1:28334".into());
+    tokio::spawn(ws::start_zmq_listener(block_sender, Arc::clone(&rpc), zmq_addr));
 
     let app = Router::new()
         // Health check — returns raw blockchain info, useful during development
@@ -57,6 +75,8 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/explorer/block/:hash", get(routes::explorer::block_handler))
         .route("/api/explorer/tx/:txid", get(routes::explorer::tx_handler))
         .route("/api/explorer/utxo/:txid/:vout", get(routes::explorer::utxo_handler))
+        // WebSocket endpoint — browsers connect here to receive live block updates.
+        .route("/ws", get(ws::ws_handler))
         // with_state wires AppState into every handler in this router.
         .with_state(state)
         // CorsLayer::permissive allows the Next.js dev server (localhost:3000)

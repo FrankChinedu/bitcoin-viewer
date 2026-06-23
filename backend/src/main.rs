@@ -72,9 +72,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/utxo", get(routes::utxo::handler))
         // Explorer: drill into any block, transaction, or UTXO by ID.
         // These require txindex=1 (reindex running — check with `bitcoin-cli getindexinfo`).
-        .route("/api/explorer/block/:hash", get(routes::explorer::block_handler))
-        .route("/api/explorer/tx/:txid", get(routes::explorer::tx_handler))
-        .route("/api/explorer/utxo/:txid/:vout", get(routes::explorer::utxo_handler))
+        // WHY {param} not :param? Axum 0.8 switched to RFC 6570 URI template syntax.
+        // The old colon style panics at startup — the router validates this at init time.
+        .route("/api/explorer/block/{hash}", get(routes::explorer::block_handler))
+        .route("/api/explorer/tx/{txid}", get(routes::explorer::tx_handler))
+        .route("/api/explorer/utxo/{txid}/{vout}", get(routes::explorer::utxo_handler))
         // WebSocket endpoint — browsers connect here to receive live block updates.
         .route("/ws", get(ws::ws_handler))
         // with_state wires AppState into every handler in this router.

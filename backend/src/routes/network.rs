@@ -21,12 +21,12 @@ use crate::{AppState, error::AppError};
 //      so the frontend doesn't need to know about internal Bitcoin types.
 #[derive(Serialize)]
 pub struct NetworkResponse {
-    // Version integer, e.g. 260200 means Bitcoin Core v26.2.0.
+    // Version integer, e.g. 300200 means Bitcoin Core v30.2.0.
     // Encoded as major * 10000 + minor * 100 + patch.
     pub version: u64,
 
     // The "user agent" string this node broadcasts to peers on the P2P network.
-    // Example: "/Satoshi:26.2.0/" — "Satoshi" is the historical name of the
+    // Example: "/Satoshi:30.2.0/" — "Satoshi" is the historical name of the
     // reference client. Other implementations use different strings.
     pub subversion: String,
 
@@ -42,15 +42,21 @@ pub struct NetworkResponse {
 
     // Total bytes consumed by mempool transactions. Default max is 300 MB.
     // When the mempool fills up, the node evicts the lowest-fee transactions.
-    pub mempool_size_bytes: u64,
+    pub mempool_bytes: u64,
 
     // Minimum fee rate (BTC per 1000 virtual bytes) for this node to accept
     // and relay a transaction. Below this rate, the node drops the transaction
     // and doesn't forward it to peers — it will never reach miners.
-    pub min_relay_fee_btc_kvb: f64,
+    pub relay_fee_btc: f64,
 
     // Seconds since the node process started. Shows node stability over time.
-    pub uptime_seconds: u64,
+    pub uptime_secs: u64,
+
+    // Chain sync progress: 0.0 = just started, 1.0 = fully synced to tip.
+    // From getblockchaininfo.verification_progress.
+    // WHY include in the network section? It tells you immediately whether your
+    // node's data is current — a node at 90% sync has stale blockchain data.
+    pub sync_progress: f64,
 }
 
 // AppError lives in crate::error — imported above. See error.rs for the full
@@ -101,26 +107,23 @@ pub async fn handler(State(state): State<AppState>) -> Result<Json<NetworkRespon
     let rpc2 = Arc::clone(&rpc);
     let rpc3 = Arc::clone(&rpc);
     let rpc4 = Arc::clone(&rpc);
+    let rpc5 = Arc::clone(&rpc);
 
     // ── Why tokio::join!? ─────────────────────────────────────────────────────
     // Each RPC call takes ~50ms (a round-trip to the node over localhost).
-    // Sequential: 50 + 50 + 50 = 150ms per request.
-    // Concurrent: all three fire at once → ~50ms per request.
-    //
-    // tokio::join! starts all three futures simultaneously and waits until
-    // ALL of them complete. It does NOT cancel if one fails — we check errors
-    // individually after. If you wanted "fail fast on first error" you'd use
-    // tokio::try_join! instead.
-    let (net, mempool, uptime) = tokio::join!(
+    // Sequential: 50 + 50 + 50 + 50 = 200ms per request.
+    // Concurrent: all four fire at once → ~50ms per request.
+    let (net, mempool, uptime, chain) = tokio::join!(
         tokio::task::spawn_blocking(move || rpc2.network_info()),
         tokio::task::spawn_blocking(move || rpc3.mempool_info()),
         tokio::task::spawn_blocking(move || rpc4.uptime()),
+        tokio::task::spawn_blocking(move || rpc5.blockchain_info()),
     );
 
-    // Unwrap both layers of Result from each join handle (see double ?? above).
     let net = net??;
     let mempool = mempool??;
     let uptime = uptime??;
+    let chain = chain??;
 
     Ok(Json(NetworkResponse {
         // net.version is i64 in the RPC crate. Bitcoin Core versions are always
@@ -131,11 +134,11 @@ pub async fn handler(State(state): State<AppState>) -> Result<Json<NetworkRespon
         // mempool.size and .bytes are usize (pointer-width integer on this machine).
         // u64 is a safer cross-platform type for JSON — usize varies by OS arch.
         mempool_tx_count: mempool.size as u64,
-        mempool_size_bytes: mempool.bytes as u64,
+        mempool_bytes: mempool.bytes as u64,
         // net.relay_fee is bitcoincore_rpc::bitcoin::Amount (wraps u64 satoshis).
-        // .to_btc() converts to f64 BTC. We use f64 here because fee rates are
-        // small decimals (e.g. 0.00001 BTC/kvB) and JSON has no Decimal type.
-        min_relay_fee_btc_kvb: net.relay_fee.to_btc(),
-        uptime_seconds: uptime,
+        // .to_btc() converts to f64 BTC.
+        relay_fee_btc: net.relay_fee.to_btc(),
+        uptime_secs: uptime,
+        sync_progress: chain.verification_progress,
     }))
 }

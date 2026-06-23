@@ -17,6 +17,9 @@ pub struct AppState {
     // Arc<BitcoinRpc> not BitcoinRpc directly — Clone on AppState just
     // increments the reference count, it doesn't clone the TCP connection.
     pub rpc: Arc<rpc::BitcoinRpc>,
+    // Cache is Clone because SqlitePool is internally Arc-backed.
+    // No extra Arc wrapper needed — cloning Cache is already cheap.
+    pub cache: cache::Cache,
 }
 
 // #[tokio::main] transforms main() into an async entry point.
@@ -36,7 +39,10 @@ async fn main() -> anyhow::Result<()> {
 
     // Build the shared RPC client once at startup, then hand it to every handler.
     let rpc = Arc::new(rpc::BitcoinRpc::new()?);
-    let state = AppState { rpc };
+    // Initialize the SQLite cache. Creates cache.db in the working directory
+    // if it doesn't exist yet. This is async because sqlx uses async I/O.
+    let cache = cache::Cache::new().await?;
+    let state = AppState { rpc, cache };
 
     let app = Router::new()
         // Health check — returns raw blockchain info, useful during development
@@ -45,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/network", get(routes::network::handler))
         .route("/api/blockchain", get(routes::blockchain::handler))
         .route("/api/supply", get(routes::supply::handler))
+        .route("/api/utxo", get(routes::utxo::handler))
         // with_state wires AppState into every handler in this router.
         .with_state(state)
         // CorsLayer::permissive allows the Next.js dev server (localhost:3000)

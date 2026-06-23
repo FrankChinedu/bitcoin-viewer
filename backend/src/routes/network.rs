@@ -4,11 +4,11 @@
 // axum::http::StatusCode — typed HTTP status codes (500, 200, etc.)
 // serde::Serialize   — derive macro that lets our struct be converted to JSON
 // std::sync::Arc     — thread-safe shared pointer (see AppState comment below)
-use axum::{Json, extract::State, http::StatusCode};
+use axum::{Json, extract::State};
 use serde::Serialize;
 use std::sync::Arc;
 
-use crate::AppState;
+use crate::{AppState, error::AppError};
 
 // ── Why a custom response struct? ────────────────────────────────────────────
 // The raw `bitcoincore_rpc::json::GetNetworkInfoResult` type has 20+ fields.
@@ -53,40 +53,8 @@ pub struct NetworkResponse {
     pub uptime_seconds: u64,
 }
 
-// ── Why AppError? ─────────────────────────────────────────────────────────────
-// Axum requires every handler to return a type that implements `IntoResponse`.
-// Our RPC calls return `anyhow::Result<T>` which doesn't implement that trait.
-// AppError is a thin wrapper that:
-//   - Holds any anyhow error
-//   - Converts it to an HTTP 500 response with the error message in the body
-//   - Implements From<E> so the ? operator auto-converts errors in handlers
-//
-// Without this pattern you'd have to write .map_err(...) on every RPC call.
-pub struct AppError(anyhow::Error);
-
-impl axum::response::IntoResponse for AppError {
-    fn into_response(self) -> axum::response::Response {
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            // {:#} = "alternate" debug format in anyhow — prints the full
-            // error chain including all .context() messages we attached in rpc.rs.
-            // e.g. "Cannot connect to Bitcoin Core RPC: connection refused"
-            // Strip or log-only this in production to avoid leaking internals.
-            format!("RPC error: {:#}", self.0),
-        )
-            .into_response()
-    }
-}
-
-// Why impl<E: Into<anyhow::Error>>?
-// This generic impl means ANY error type that can become an anyhow::Error
-// automatically becomes an AppError. So `?` works on both anyhow errors
-// AND on JoinError (from spawn_blocking) inside the same handler.
-impl<E: Into<anyhow::Error>> From<E> for AppError {
-    fn from(e: E) -> Self {
-        AppError(e.into())
-    }
-}
+// AppError lives in crate::error — imported above. See error.rs for the full
+// explanation of why it exists and how the From<E> impl makes ? work in handlers.
 
 // ── Health check ──────────────────────────────────────────────────────────────
 // Calls getblockchaininfo and returns a minimal status object.

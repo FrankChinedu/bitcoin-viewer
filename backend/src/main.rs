@@ -3,6 +3,7 @@ use std::sync::Arc;
 use tower_http::cors::CorsLayer;
 
 mod cache;
+mod error;
 mod routes;
 mod rpc;
 mod ws;
@@ -42,6 +43,7 @@ async fn main() -> anyhow::Result<()> {
         // to confirm the backend can reach the node before building the UI.
         .route("/api/health", get(routes::network::health))
         .route("/api/network", get(routes::network::handler))
+        .route("/api/blockchain", get(routes::blockchain::handler))
         // with_state wires AppState into every handler in this router.
         .with_state(state)
         // CorsLayer::permissive allows the Next.js dev server (localhost:3000)

@@ -144,34 +144,51 @@ async function DashboardData() {
         {/* The UTXO set is the source of truth for all Bitcoin ownership.
             To validate any payment you only need the UTXO set — not the full chain.
             This is why "unspent transaction outputs" are so fundamental. */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-          <StatCard
-            label="Unspent Outputs"
-            value={formatNumber(utxo.total_utxos)}
-            accent
-            sub="UTXOs in existence"
-          />
-          <StatCard
-            label="Total BTC"
-            value={formatBtc(utxo.total_btc, 2)}
-            sub="in the UTXO set"
-          />
-          <StatCard
-            label="UTXO Set Size"
-            value={utxo.utxo_set_size_mb.toFixed(1) + " MB"}
-            sub="on disk"
-          />
-          <StatCard
-            label="Transactions"
-            value={formatNumber(utxo.transactions)}
-            sub="that created UTXOs"
-          />
-        </div>
-        {utxo.from_cache && (
-          <p className="text-xs text-zinc-600 mt-3 font-mono">
-            Cached snapshot from {formatTime(utxo.snapshot_time)} — refreshes
-            every 30 min (gettxoutsetinfo is expensive without coinstatsindex)
-          </p>
+        {utxo.index_syncing ? (
+          <div className="rounded-xl bg-zinc-900 border border-yellow-800/40 p-5">
+            <p className="text-yellow-500 text-sm font-mono mb-1">
+              coinstatsindex is still building
+            </p>
+            <p className="text-zinc-500 text-xs">
+              UTXO set statistics require the coinstatsindex to finish syncing.
+              Check progress:{" "}
+              <code className="text-zinc-400">bitcoin-cli getindexinfo</code>.
+              The node is currently at block{" "}
+              <span className="text-zinc-300">{formatNumber(utxo.height)}</span>.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+              <StatCard
+                label="Unspent Outputs"
+                value={formatNumber(utxo.total_utxos)}
+                accent
+                sub="UTXOs in existence"
+              />
+              <StatCard
+                label="Total BTC"
+                value={formatBtc(utxo.total_btc, 2)}
+                sub="in the UTXO set"
+              />
+              <StatCard
+                label="UTXO Set Size"
+                value={utxo.utxo_set_size_mb.toFixed(1) + " MB"}
+                sub="on disk"
+              />
+              <StatCard
+                label="Transactions"
+                value={formatNumber(utxo.transactions)}
+                sub="that created UTXOs"
+              />
+            </div>
+            {utxo.from_cache && (
+              <p className="text-xs text-zinc-600 mt-3 font-mono">
+                Cached snapshot from {formatTime(utxo.snapshot_time)} — refreshes
+                every 10 min (gettxoutsetinfo is expensive without coinstatsindex)
+              </p>
+            )}
+          </>
         )}
       </section>
 
@@ -181,12 +198,18 @@ async function DashboardData() {
         {/* Bitcoin's fixed supply is enforced in code, not by policy.
             The issuance schedule is deterministic: known exactly, forever.
             21 million = sum of the geometric series: 50 + 25 + 12.5 + … → 0 */}
+        {supply.is_estimated && (
+          <p className="text-xs text-yellow-600 font-mono mb-3">
+            Estimated from subsidy schedule math — coinstatsindex still syncing.
+            Actual UTXO sum will be available once the index finishes.
+          </p>
+        )}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-6">
           <StatCard
             label="Issued"
             value={formatBtc(supply.total_issued_btc, 2)}
             accent
-            sub={`${supply.percent_issued.toFixed(4)}% of 21M`}
+            sub={`${supply.percent_issued.toFixed(4)}% of 21M${supply.is_estimated ? " (est.)" : ""}`}
           />
           <StatCard
             label="Max Supply"
@@ -243,8 +266,7 @@ async function DashboardData() {
                 >
                   <td className="py-1.5 pr-4">{era.era}</td>
                   <td className="py-1.5 pr-4">
-                    {formatNumber(era.start_height)}–
-                    {era.end_height ? formatNumber(era.end_height) : "∞"}
+                    {formatNumber(era.start_height)}–{formatNumber(era.end_height)}
                   </td>
                   <td className="py-1.5 pr-4">
                     {era.subsidy_btc.toFixed(8)} BTC

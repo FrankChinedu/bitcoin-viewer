@@ -56,7 +56,7 @@ export interface EraInfo {
   era: number;
   subsidy_btc: number;
   start_height: number;
-  end_height: number | null;
+  end_height: number;
   total_btc: number;
   already_mined: boolean;
 }
@@ -69,6 +69,9 @@ export interface SupplyData {
   current_era: number;
   current_subsidy_btc: number;
   eras: EraInfo[];
+  // true when coinstatsindex is still syncing; total_issued_btc is a
+  // schedule-computed estimate rather than the exact UTXO set sum.
+  is_estimated: boolean;
 }
 
 export interface UtxoData {
@@ -80,6 +83,8 @@ export interface UtxoData {
   transactions: number;
   from_cache: boolean;
   snapshot_time: number;
+  // true when coinstatsindex is still building; numeric fields are 0.
+  index_syncing: boolean;
 }
 
 // ── Explorer types ────────────────────────────────────────────────────────────

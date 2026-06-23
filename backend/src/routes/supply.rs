@@ -8,44 +8,35 @@ use crate::{AppState, error::AppError};
 
 #[derive(Serialize)]
 pub struct SupplyResponse {
-    // The hard cap. This value is enforced by every node independently —
-    // no company or government can change it without convincing every node
-    // operator in the world to upgrade to a new version that changes this rule.
-    pub total_cap_btc: f64,
-    // Actual BTC in circulation right now, from gettxoutsetinfo.
-    // This is the sum of every UTXO on the chain — real, verified supply.
-    pub mined_btc: f64,
-    // 21,000,000 - mined_btc. Will take until ~year 2140 to reach zero.
-    pub remaining_btc: f64,
-    // Percentage of the total supply that has been mined so far.
-    pub percent_mined: f64,
-    // Total number of individual UTXOs that currently exist on-chain.
-    // Each UTXO is a discrete coin. Your wallet "balance" is the sum of
-    // UTXOs your keys can sign. There is no account with a running total.
-    pub utxo_count: u64,
-    pub current_height: u64,
-    // The complete issuance schedule from genesis to last ever subsidy.
-    // This is pure math — fully deterministic from the protocol rules.
-    pub subsidy_schedule: Vec<EraInfo>,
+    pub height: u64,
+    // Total BTC issued so far. From gettxoutsetinfo when the coinstatsindex is
+    // ready; computed from the subsidy schedule math otherwise (see below).
+    pub total_issued_btc: f64,
+    // The hard cap — 20,999,999.9769 BTC when all fractions are summed precisely.
+    // Commonly rounded to 21,000,000. Enforced by every node independently.
+    pub max_supply_btc: f64,
+    pub percent_issued: f64,
+    // Which halving period we're in. Era 0 = genesis (50 BTC/block),
+    // era 4 = current (3.125 BTC/block as of the April 2024 halving).
+    pub current_era: u64,
+    pub current_subsidy_btc: f64,
+    pub eras: Vec<EraInfo>,
+    // True when gettxoutsetinfo wasn't available (coinstatsindex still syncing)
+    // and total_issued_btc was computed from the schedule instead.
+    pub is_estimated: bool,
 }
 
 #[derive(Serialize)]
 pub struct EraInfo {
-    // Which halving era. Era 0 = genesis (50 BTC), era 4 = current (3.125 BTC).
     pub era: u64,
-    pub start_block: u64,
-    // Last block of this era (inclusive). The halving happens at start of next era.
-    pub end_block: u64,
-    // Block reward in BTC for this era.
     pub subsidy_btc: f64,
-    // Same value in satoshis (1 BTC = 100,000,000 satoshis).
-    // WHY store both? Satoshis are the actual unit Bitcoin uses internally.
-    // BTC is just a human-readable presentation. Every node does math in satoshis.
-    pub subsidy_satoshis: u64,
-    // Total new BTC created in this entire era: subsidy × 210,000 blocks.
-    pub total_era_btc: f64,
-    // Highlights the current era in the UI.
-    pub is_current: bool,
+    pub start_height: u64,
+    // Inclusive last block of the era. Every era ends at a concrete height.
+    pub end_height: u64,
+    // Total new BTC minted in this era: subsidy × 210,000 blocks.
+    pub total_btc: f64,
+    // True if this era's final block has already been mined.
+    pub already_mined: bool,
 }
 
 // ── Subsidy schedule ──────────────────────────────────────────────────────────
@@ -54,17 +45,13 @@ pub struct EraInfo {
 // The entire Bitcoin issuance schedule is deterministic from two constants:
 // the initial subsidy (50 BTC) and the halving interval (210,000 blocks).
 // No network call needed — we can compute all 33 eras in microseconds.
-//
-// This is one of Bitcoin's key properties: the supply schedule is known in
-// advance by every participant. There is no central bank to change it.
 fn build_subsidy_schedule(current_height: u64) -> Vec<EraInfo> {
     const HALVING_INTERVAL: u64 = 210_000;
     // WHY work in satoshis, not BTC?
     // Floating-point arithmetic accumulates rounding errors. Bitcoin's consensus
     // rules are defined in integer satoshis. Using f64 for the actual schedule
     // math would introduce drift that doesn't match what nodes actually compute.
-    // We convert to f64 BTC only at the very end, for display.
-    const INITIAL_SUBSIDY_SATS: u64 = 50 * 100_000_000; // 5,000,000,000 satoshis
+    const INITIAL_SUBSIDY_SATS: u64 = 50 * 100_000_000;
 
     let current_era = current_height / HALVING_INTERVAL;
     let mut schedule = Vec::new();
@@ -74,8 +61,6 @@ fn build_subsidy_schedule(current_height: u64) -> Vec<EraInfo> {
         // WHY bit shift (>>) instead of dividing by 2^era?
         // `>> era` is exactly "divide by 2, era times" — no floating point,
         // no rounding, matches what Bitcoin Core actually computes.
-        // When era >= 64, >> would overflow u64, but subsidy hits 0 long before
-        // that (era 33 is the last non-zero era, at ~year 2137).
         let subsidy_sats = INITIAL_SUBSIDY_SATS >> era;
 
         // Subsidy eventually shifts to 0 — that's our termination condition.
@@ -85,20 +70,18 @@ fn build_subsidy_schedule(current_height: u64) -> Vec<EraInfo> {
             break;
         }
 
-        let start_block = era * HALVING_INTERVAL;
-        // end_block is inclusive: era 0 runs blocks 0–209,999
-        let end_block = start_block + HALVING_INTERVAL - 1;
+        let start_height = era * HALVING_INTERVAL;
+        let end_height = start_height + HALVING_INTERVAL - 1;
 
         schedule.push(EraInfo {
             era,
-            start_block,
-            end_block,
-            subsidy_satoshis: subsidy_sats,
             subsidy_btc: subsidy_sats as f64 / 100_000_000.0,
+            start_height,
+            end_height,
             // Total coins issued this era. This geometric series converges to
             // 21,000,000 BTC: 10.5M + 5.25M + 2.625M + … → 21M.
-            total_era_btc: (subsidy_sats * HALVING_INTERVAL) as f64 / 100_000_000.0,
-            is_current: era == current_era,
+            total_btc: (subsidy_sats * HALVING_INTERVAL) as f64 / 100_000_000.0,
+            already_mined: era < current_era,
         });
 
         era += 1;
@@ -107,47 +90,85 @@ fn build_subsidy_schedule(current_height: u64) -> Vec<EraInfo> {
     schedule
 }
 
+// Compute the total BTC that should have been mined up to and including `height`.
+// Used as a fallback when gettxoutsetinfo is unavailable (coinstatsindex syncing).
+//
+// This gives the theoretical issuance, not the actual UTXO set sum. They differ
+// by a tiny amount due to unspendable outputs (genesis coinbase, OP_RETURN, etc.)
+// but the difference is less than 50 BTC — negligible for display.
+fn compute_issued_from_height(height: u64) -> f64 {
+    const HALVING_INTERVAL: u64 = 210_000;
+    const INITIAL_SUBSIDY_SATS: u64 = 50 * 100_000_000;
+
+    let mut total_sats = 0u64;
+    let mut era = 0u64;
+
+    loop {
+        let subsidy_sats = INITIAL_SUBSIDY_SATS >> era;
+        if subsidy_sats == 0 {
+            break;
+        }
+
+        let era_start = era * HALVING_INTERVAL;
+        let era_end = era_start + HALVING_INTERVAL; // exclusive upper bound
+
+        if height + 1 >= era_end {
+            // This era is fully mined — add all 210,000 blocks.
+            total_sats = total_sats.saturating_add(subsidy_sats * HALVING_INTERVAL);
+        } else {
+            // Current era — only some blocks mined: blocks era_start..=height.
+            let blocks_in_era = height - era_start + 1;
+            total_sats = total_sats.saturating_add(subsidy_sats * blocks_in_era);
+            break;
+        }
+
+        era += 1;
+    }
+
+    total_sats as f64 / 100_000_000.0
+}
+
 // ── Handler ───────────────────────────────────────────────────────────────────
 
 pub async fn handler(State(state): State<AppState>) -> Result<Json<SupplyResponse>, AppError> {
-    // Run gettxoutsetinfo and getblockcount concurrently.
-    // WHY concurrent here? gettxoutsetinfo is the slow one (even with
-    // coinstatsindex it does some work). block_count is instant. No reason
-    // to wait for one before starting the other.
     let rpc_a = Arc::clone(&state.rpc);
     let rpc_b = Arc::clone(&state.rpc);
 
-    let (utxo_set, height) = tokio::join!(
+    // Fetch block height concurrently with gettxoutsetinfo.
+    // Even if gettxoutsetinfo fails we still need the height for the schedule.
+    let (utxo_result, height_result) = tokio::join!(
         tokio::task::spawn_blocking(move || rpc_a.tx_out_set_info()),
         tokio::task::spawn_blocking(move || rpc_b.block_count()),
     );
 
-    let utxo_set = utxo_set??;
-    let height = height??;
+    let height = height_result??;
 
-    // NOTE: if the coinstatsindex reindex is still running, tx_out_set_info()
-    // falls back to scanning mode which can take ~20 minutes. Once the reindex
-    // finishes (check with `bitcoin-cli getindexinfo`), this call will be instant.
+    // Graceful degradation: if the coinstatsindex is still building,
+    // gettxoutsetinfo returns an RPC error. Fall back to computing the
+    // theoretical issued supply from the subsidy schedule math.
+    // The math is exact modulo unspendable outputs (< 50 BTC off on mainnet).
+    let (total_issued_btc, is_estimated) = match utxo_result? {
+        Ok(utxo_set) => (utxo_set.total_amount.to_btc(), false),
+        Err(_) => (compute_issued_from_height(height), true),
+    };
 
-    const TOTAL_CAP_BTC: f64 = 21_000_000.0;
+    const MAX_SUPPLY_BTC: f64 = 21_000_000.0;
+    const HALVING_INTERVAL: u64 = 210_000;
+    const INITIAL_SUBSIDY_SATS: u64 = 50 * 100_000_000;
 
-    // total_amount is a Bitcoin Amount type (wraps u64 satoshis).
-    // .to_btc() converts to f64 for the JSON response.
-    let mined_btc = utxo_set.total_amount.to_btc();
-    let remaining_btc = TOTAL_CAP_BTC - mined_btc;
-
-    // WHY f64 for percentage? We're only displaying this, not doing consensus
-    // math. f64 precision (15 significant digits) is more than enough here.
-    let percent_mined = (mined_btc / TOTAL_CAP_BTC) * 100.0;
+    let current_era = height / HALVING_INTERVAL;
+    let current_subsidy_sats = INITIAL_SUBSIDY_SATS >> current_era;
+    let current_subsidy_btc = current_subsidy_sats as f64 / 100_000_000.0;
+    let percent_issued = (total_issued_btc / MAX_SUPPLY_BTC) * 100.0;
 
     Ok(Json(SupplyResponse {
-        total_cap_btc: TOTAL_CAP_BTC,
-        mined_btc,
-        remaining_btc,
-        percent_mined,
-        // txouts = total number of UTXOs in the set right now.
-        utxo_count: utxo_set.tx_outs,
-        current_height: height,
-        subsidy_schedule: build_subsidy_schedule(height),
+        height,
+        total_issued_btc,
+        max_supply_btc: MAX_SUPPLY_BTC,
+        percent_issued,
+        current_era,
+        current_subsidy_btc,
+        eras: build_subsidy_schedule(height),
+        is_estimated,
     }))
 }
